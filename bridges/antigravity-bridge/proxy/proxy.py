@@ -41,16 +41,16 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 PROXY_DIR = os.path.dirname(os.path.abspath(__file__))
 WORKSPACE = os.path.normpath(os.path.join(PROXY_DIR, "..", "workspace"))
 
+# Current Antigravity free-tier lineup (`agy models`). The older
+# gemini-3.8-flash-* / claude-4-6 / gpt-oss-120b family was retired upstream.
 FALLBACK_MODELS = (
-    "gemini-3.8-flash-low",
-    "gemini-3.8-flash-medium",
-    "gemini-3.8-flash-high",
-    "claude-sonnet-4-6",
-    "claude-opus-4-6-thinking",
-    "gpt-oss-120b-medium",
+    "gemini-4-hydrogen-low",
+    "gemini-4-hydrogen-medium",
+    "gemini-4-hydrogen-high",
+    "gemini-4-hydrogen-xhigh",
 )
 # failover order when the requested model fails with a retryable error
-PREFERRED = ("gemini-3.8-flash-medium", "gemini-3.8-flash-low", "gemini-3.8-flash-high")
+PREFERRED = ("gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high")
 
 _models_cache = {"at": 0.0, "items": ()}
 _agy_lock = threading.Lock()

@@ -389,18 +389,42 @@ def yaml_backup() -> str:
 
 
 def render_provider_block(slug: str, name: str, url: str, key_env: str,
-                          default_model: str, models: list[str]) -> str:
+                          default_model: str, models: list[str],
+                          context_map: dict | None = None,
+                          default_context: int = 200000) -> str:
+    """Render one providers.<slug> block.
+
+    Per-model entries are written as metadata mappings so Hermes skips its
+    slow context-length probe (it used to stall session.create for 30s and
+    trip the gateway websocket). The mapping KEY stays the raw provider/model
+    id — Hermes routes by key — while `label` carries the same serial number
+    the dashboard shows in its `#` column.
+    """
+    context_map = context_map or {}
+    ctxs = []
+    for mid in models:
+        try:
+            c = int(context_map.get(mid) or 0)
+        except (TypeError, ValueError):
+            c = 0
+        if c <= 0:
+            c = int(default_context or 200000)
+        ctxs.append(c)
+    entry_ctx = min(ctxs) if ctxs else int(default_context or 200000)
     lines = [
         f"  {slug}:",
         f"    name: {name}",
         f"    api: {url}",
         f"    key_env: {key_env}",
+        f"    context_length: {entry_ctx}",
         f"    model: {default_model}",
         f"    discover_models: false",
         f"    models:",
     ]
-    for idx, mid in enumerate(models, 1):
-        lines.append(f'      {mid}: "{idx} · {mid}"')
+    for idx, (mid, c) in enumerate(zip(models, ctxs), 1):
+        lines.append(f"      {mid}:")
+        lines.append(f'        label: "{idx} · {mid}"')
+        lines.append(f"        context_length: {c}")
     return "\n".join(lines) + "\n"
 
 
@@ -425,14 +449,18 @@ def yaml_list_provider_slugs() -> list[str]:
 
 
 def yaml_upsert_provider(slug: str, name: str, url: str, key_env: str,
-                         default_model: str, models: list[str]) -> str:
+                         default_model: str, models: list[str],
+                         context_map: dict | None = None,
+                         default_context: int = 200000) -> str:
     """Insert/replace a provider block inside the providers: section.
     Returns backup path. Global `model:` section is never touched."""
     backup = yaml_backup()
     with open(CONFIG_PATH, "r", encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
 
-    new_block = render_provider_block(slug, name, url, key_env, default_model, models).rstrip("\n").split("\n")
+    new_block = render_provider_block(slug, name, url, key_env, default_model,
+                                      models, context_map, default_context
+                                      ).rstrip("\n").split("\n")
 
     # locate providers: section and its end (next top-level key)
     prov_idx = None
@@ -542,6 +570,13 @@ def state_load() -> dict:
 
 def state_save(st: dict) -> None:
     st["updated_at"] = utcnow()
+    # keep the persisted failover chain in sync with live state
+    try:
+        derived = build_combo_chain(st)
+        if derived:
+            st.setdefault("combos", {}).setdefault("free-auto", {})["chain"] = derived
+    except Exception:
+        pass
     tmp = STATE_PATH + ".tmp"
     os.makedirs(CONNECTOR_DIR, exist_ok=True)
     with open(tmp, "w", encoding="utf-8") as f:
@@ -789,22 +824,54 @@ def eligible_for_hermes(model_rec: dict, policy: dict) -> bool:
     return model_rec.get("status") in ("working", "quota")
 
 
-def mirror_provider_to_profile(slug: str, p: dict, models: list[str]) -> None:
-    """Keep the desktop app's active-profile config.yaml in sync too.
+def all_profile_configs() -> list[str]:
+    """Every Hermes profile config.yaml, active profile first.
+
+    The desktop app reads the ACTIVE profile's config.yaml, and the active
+    profile can flip between runs (default <-> social-media-manager <-> ...).
+    Mirroring only the active one leaves the other profiles stale, so the
+    model picker in the app can show removed/old models. Mirror everywhere.
+    """
+    paths: list[str] = []
+    active = PROFILE_CONFIG_PATH
+    if active and os.path.isfile(active):
+        paths.append(active)
+    try:
+        pdir = os.path.join(HERMES_HOME, "profiles")
+        if os.path.isdir(pdir):
+            for name in sorted(os.listdir(pdir)):
+                cand = os.path.join(pdir, name, "config.yaml")
+                if os.path.isfile(cand) and cand not in paths:
+                    paths.append(cand)
+    except Exception:
+        pass
+    return paths
+
+
+def mirror_provider_to_profile(slug: str, p: dict, models: list[str],
+                               default_model: str | None = None,
+                               context_map: dict | None = None) -> None:
+    """Keep every Hermes profile config.yaml in sync too.
 
     The Hermes Desktop app reads profiles/<active>/config.yaml, not the main
     config.yaml — without this mirror, provider/model changes never show in
     the app's model picker.
     """
-    if not PROFILE_CONFIG_PATH:
-        return
+    if default_model is None:
+        default_model = models[0] if models else ""
+    for path in all_profile_configs():
+        _mirror_one_profile(path, slug, p, models, default_model, context_map)
+
+
+def _mirror_one_profile(path: str, slug: str, p: dict, models: list[str],
+                        default_model: str, context_map: dict | None = None) -> None:
     try:
-        with open(PROFILE_CONFIG_PATH, "r", encoding="utf-8", errors="replace") as f:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
         block = render_provider_block(
             slug, p.get("name", slug), p.get("hermes_url") or p["url"],
             p.get("hermes_key_env") or p.get("key_env") or "",
-            models[0] if models else "", models).rstrip("\n").split("\n")
+            default_model, models, context_map).rstrip("\n").split("\n")
         # locate providers: section
         prov_idx = next((i for i, l in enumerate(lines) if l.startswith("providers:")), None)
         if prov_idx is None:
@@ -826,10 +893,124 @@ def mirror_provider_to_profile(slug: str, p: dict, models: list[str]) -> None:
             lines = lines[:s] + block + lines[e:]
         else:
             lines = lines[:end_idx] + block + lines[end_idx:]
-        with open(PROFILE_CONFIG_PATH, "w", encoding="utf-8", newline="\n") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(lines).rstrip("\n") + "\n")
     except Exception as exc:
-        log(f"profile mirror failed for {slug}: {exc}")
+        log(f"profile mirror failed for {slug} in {path}: {exc}")
+
+
+AUTO_PROVIDER_SLUG = "auto-free"
+AUTO_PROVIDER_NAME = "Auto Combo (smart fallback)"
+AUTO_PROVIDER_URL = "http://127.0.0.1:8399/auto/v1"
+AUTO_PROVIDER_KEY_ENV = "CLINE_BRIDGE_PROXY_KEY"
+AUTO_PROVIDER_CONTEXT = 200000
+
+# Pre-split leftovers: these point at the plain bridge path (which fans out
+# across ALL keys) and duplicate the per-key groups, so they break the
+# one-key-per-group isolation rule and show stale model lists in the picker.
+LEGACY_PROVIDER_SLUGS = ("gemini-free", "nvidia-free")
+
+
+def _remove_provider_from_file(path: str, slug: str) -> bool:
+    """Drop one providers.<slug> block from a config file. True if removed."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return False
+    prov_idx = next((i for i, l in enumerate(lines) if l.startswith("providers:")), None)
+    if prov_idx is None:
+        return False
+    end_idx = next((i for i in range(prov_idx + 1, len(lines))
+                    if lines[i] and not lines[i].startswith((" ", "\t", "#"))), len(lines))
+    start = None
+    for i in range(prov_idx + 1, end_idx):
+        m = _PROV_LINE.match(lines[i])
+        if m and m.group(1) == slug:
+            start = i
+            break
+    if start is None:
+        return False
+    stop = None
+    for i in range(start + 1, end_idx):
+        line = lines[i]
+        if not line.strip():
+            continue
+        if _PROV_LINE.match(line) or not line.startswith(" "):
+            stop = i
+            break
+    stop = stop if stop is not None else end_idx
+    lines = lines[:start] + lines[stop:]
+    try:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines).rstrip("\n") + "\n")
+    except OSError as exc:
+        log(f"could not remove legacy provider {slug} from {path}: {exc}")
+        return False
+    return True
+
+
+def remove_legacy_provider_blocks() -> list[str]:
+    """Strip the pre-split legacy provider blocks from every config."""
+    removed: list[str] = []
+    targets = [CONFIG_PATH] + [p for p in all_profile_configs() if p != CONFIG_PATH]
+    for slug in LEGACY_PROVIDER_SLUGS:
+        for path in targets:
+            if _remove_provider_from_file(path, slug):
+                removed.append(f"{slug} <- {os.path.basename(os.path.dirname(path))}")
+    return removed
+
+
+def ensure_auto_provider() -> dict:
+    """Write the combo provider block into the main config + every profile.
+
+    The combo block is hand-maintained in some profiles and missing from
+    others, so the Desktop model picker showed it inconsistently (one profile
+    had no auto-free entry at all). It is written from code now so every
+    config gets the same entry, with a pinned context length (the combo has
+    no catalog to probe) and no live discovery (discovery would re-probe the
+    whole chain on every picker open).
+    """
+    models = ["auto"]
+    context_map = {"auto": AUTO_PROVIDER_CONTEXT}
+    backup = yaml_upsert_provider(
+        slug=AUTO_PROVIDER_SLUG,
+        name=AUTO_PROVIDER_NAME,
+        url=AUTO_PROVIDER_URL,
+        key_env=AUTO_PROVIDER_KEY_ENV,
+        default_model="auto",
+        models=models,
+        context_map=context_map,
+    )
+    pseudo = {"name": AUTO_PROVIDER_NAME, "url": AUTO_PROVIDER_URL,
+              "key_env": AUTO_PROVIDER_KEY_ENV}
+    for path in all_profile_configs():
+        _mirror_one_profile(path, AUTO_PROVIDER_SLUG, pseudo, models, "auto", context_map)
+    return {"action": "written", "models": models, "backup": backup}
+
+
+def pick_default_model(slug: str, p: dict, elig: list[str]) -> str:
+    """Choose the provider's default model sensibly.
+
+    Alphabetical-first is a trap: it picks retired models (gemini-2.5-flash
+    on AQ. keys), models that no longer exist upstream (nous longcat-2.5) or
+    quota-blocked ones. Order of preference:
+      1. explicit ``default_model`` on the provider record (if eligible)
+      2. first eligible model whose live status is ``working``
+      3. first eligible model whose status is ``quota`` (free but rate-limited)
+      4. first eligible model
+    """
+    if not elig:
+        return ""
+    recs = p.get("models", {}) or {}
+    explicit = p.get("default_model")
+    if explicit and explicit in elig:
+        return explicit
+    for wanted in ("working", "quota"):
+        for mid in elig:
+            if isinstance(recs.get(mid), dict) and recs[mid].get("status") == wanted:
+                return mid
+    return elig[0]
 
 
 def sync_provider_to_hermes(st: dict, slug: str) -> dict:
@@ -851,9 +1032,16 @@ def sync_provider_to_hermes(st: dict, slug: str) -> dict:
             backup = yaml_remove_provider(slug)
             return {"action": "removed_from_hermes", "models": [], "backup": backup}
         return {"action": "nothing_to_write", "models": []}
-    default_model = elig[0]
+    default_model = pick_default_model(slug, p, elig)
     target_url = p.get("hermes_url") or p["url"]
     target_key_env = p.get("hermes_key_env") or p.get("key_env") or ""
+    # per-model context windows: pins Hermes' context length so it skips the
+    # slow probe (30s session.create stalls + gateway websocket drops)
+    try:
+        limits = token_limits()
+        context_map = {mid: int(resolve_tokens(mid, limits) or 0) for mid in elig}
+    except Exception:
+        context_map = {}
     backup = yaml_upsert_provider(
         slug=slug,
         name=p.get("name", slug),
@@ -861,6 +1049,7 @@ def sync_provider_to_hermes(st: dict, slug: str) -> dict:
         key_env=target_key_env,
         default_model=default_model,
         models=elig,
+        context_map=context_map,
     )
     for n, mid in enumerate(elig, 1):
         models_state[mid]["in_hermes"] = True
@@ -869,7 +1058,7 @@ def sync_provider_to_hermes(st: dict, slug: str) -> dict:
         if mid not in elig:
             rec["in_hermes"] = False
             rec.pop("serial", None)
-    mirror_provider_to_profile(slug, p, elig)
+    mirror_provider_to_profile(slug, p, elig, default_model, context_map)
     return {"action": "written", "models": elig, "default_model": default_model, "backup": backup}
 
 
@@ -880,6 +1069,7 @@ def sync_provider_to_hermes(st: dict, slug: str) -> dict:
 SEED_PROVIDERS = {
     "cline-free": {
         "name": "Cline Free",
+        "default_model": "cline-free/nemotron-3.5-super-vl",
         "url": "http://127.0.0.1:8378/v1",
         "key_env": "CLINE_BRIDGE_PROXY_KEY",
         "auth": "static",
@@ -892,6 +1082,7 @@ SEED_PROVIDERS = {
     },
     "opencode-free": {
         "name": "OpenCode Free",
+        "default_model": "opencode/big-pickle",
         "url": "http://127.0.0.1:8377/v1",
         "key_env": "OPENCODE_BRIDGE_PROXY_KEY",
         "auth": "static",
@@ -919,54 +1110,52 @@ SEED_PROVIDERS = {
     # fresh agent_key from hermes/auth.json, so no key is duplicated.
     "nous-free": {
         "name": "Nous Portal Free",
+        "default_model": "nous/upstage/solar-mini-4-5:free",
         "url": "http://127.0.0.1:8384/v1",
         "key_env": "NOUS_BRIDGE_PROXY_KEY",
         "auth": "static",
         "fallback_models": [
+            "nous/upstage/solar-mini-4-5:free",
             "nous/upstage/solar-mini4:free",
-            "nous/tencent/hy4-flash:free",
-            "nous/stepfun/step-3.7-flash:free",
-            "nous/qwen/qwen4-max:free",
-            "nous/meituan/longcat-2.5:free",
         ],
         "free_override": [
+            "nous/upstage/solar-mini-4-5:free",
             "nous/upstage/solar-mini4:free",
-            "nous/tencent/hy4-flash:free",
-            "nous/stepfun/step-3.7-flash:free",
-            "nous/qwen/qwen4-max:free",
-            "nous/meituan/longcat-2.5:free",
         ],
         "key_env_added_by_connector": False,
     },
     # OpenRouter free models (port 8383): native OpenAI-compatible pass-through.
     "openrouter-free": {
         "name": "OpenRouter Free",
+        "default_model": "scaledown/toolcall:free",
         "url": "http://127.0.0.1:8383/v1",
         "key_env": "OPENROUTER_BRIDGE_PROXY_KEY",
         "auth": "static",
         "fallback_models": [
-            "openrouter/liquid/lfm-3-1.7b:free",
-            "openrouter/particle-ai/particle-1:free",
-            "openrouter/nvidia/nemotron-3.5-lightning:free",
-            "openrouter/nvidia/nemotron-3.5-super-vl:free",
-            "openrouter/baidu/ernie-5.5-flash-preview:free",
-            "openrouter/recursive/flint-v1.0:free",
-            "openrouter/dots-studio/dots-3-note-preview:free",
-            "openrouter/cohere/north-mini-code:free",
-            "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-            "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "liquid/lfm-3-1.7b:free",
+            "particle-ai/particle-1:free",
+            "nvidia/nemotron-3.5-lightning:free",
+            "nvidia/nemotron-3.5-super-vl:free",
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "recursive/flint-v1.1:free",
+            "~recursive/flint-latest:free",
+            "scaledown/toolcall:free",
+            "google/gemma-4-26b-a4b-it:free",
+            "google/gemma-4-31b-it:free",
         ],
         "free_override": [
-            "openrouter/liquid/lfm-3-1.7b:free",
-            "openrouter/particle-ai/particle-1:free",
-            "openrouter/nvidia/nemotron-3.5-lightning:free",
-            "openrouter/nvidia/nemotron-3.5-super-vl:free",
-            "openrouter/baidu/ernie-5.5-flash-preview:free",
-            "openrouter/recursive/flint-v1.0:free",
-            "openrouter/dots-studio/dots-3-note-preview:free",
-            "openrouter/cohere/north-mini-code:free",
-            "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-            "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "liquid/lfm-3-1.7b:free",
+            "particle-ai/particle-1:free",
+            "nvidia/nemotron-3.5-lightning:free",
+            "nvidia/nemotron-3.5-super-vl:free",
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "recursive/flint-v1.1:free",
+            "~recursive/flint-latest:free",
+            "scaledown/toolcall:free",
+            "google/gemma-4-26b-a4b-it:free",
+            "google/gemma-4-31b-it:free",
         ],
         "key_env_added_by_connector": False,
     },
@@ -976,29 +1165,27 @@ SEED_PROVIDERS = {
     # can use via the CLI are free -> free_override covers the whole list.
     "antigravity-free": {
         "name": "Antigravity Free",
+        "default_model": "gemini-4-hydrogen-low",
         "url": "http://127.0.0.1:8379/v1",
         "key_env": "ANTI_GRAVITY_BRIDGE_PROXY_KEY",
         "auth": "static",
         "fallback_models": [
-            "gemini-3.8-flash-low",
-            "gemini-3.8-flash-medium",
-            "gemini-3.8-flash-high",
-            "claude-sonnet-4-6",
-            "claude-opus-4-6-thinking",
-            "gpt-oss-120b-medium",
+            "gemini-4-hydrogen-low",
+            "gemini-4-hydrogen-medium",
+            "gemini-4-hydrogen-high",
+            "gemini-4-hydrogen-xhigh",
         ],
         "free_override": [
-            "gemini-3.8-flash-low",
-            "gemini-3.8-flash-medium",
-            "gemini-3.8-flash-high",
-            "claude-sonnet-4-6",
-            "claude-opus-4-6-thinking",
-            "gpt-oss-120b-medium",
+            "gemini-4-hydrogen-low",
+            "gemini-4-hydrogen-medium",
+            "gemini-4-hydrogen-high",
+            "gemini-4-hydrogen-xhigh",
         ],
         "key_env_added_by_connector": False,
     },
     "nvidia-1": {
         "name": "NVIDIA Free #1",
+        "default_model": "minimaxai/minimax-m3.1-flash",
         "url": "http://127.0.0.1:8382/k1/v1",
         "key_env": "NVIDIA_BRIDGE_PROXY_KEY",
         "auth": "static",
@@ -1028,6 +1215,7 @@ SEED_PROVIDERS = {
     },
     "nvidia-2": {
         "name": "NVIDIA Free #2",
+        "default_model": "minimaxai/minimax-m3.1-flash",
         "url": "http://127.0.0.1:8382/k2/v1",
         "key_env": "NVIDIA_BRIDGE_PROXY_KEY",
         "auth": "static",
@@ -1057,6 +1245,7 @@ SEED_PROVIDERS = {
     },
     "nvidia-3": {
         "name": "NVIDIA Free #3",
+        "default_model": "minimaxai/minimax-m3.1-flash",
         "url": "http://127.0.0.1:8382/k3/v1",
         "key_env": "NVIDIA_BRIDGE_PROXY_KEY",
         "auth": "static",
@@ -1086,6 +1275,7 @@ SEED_PROVIDERS = {
     },
     "gemini-1": {
         "name": "Gemini Free #1",
+        "default_model": "gemini-3.5-flash-lite",
         "url": "http://127.0.0.1:8380/k1/v1",
         "key_env": "GEMINI_BRIDGE_PROXY_KEY",
         "auth": "static",
@@ -1111,6 +1301,7 @@ SEED_PROVIDERS = {
     },
     "gemini-2": {
         "name": "Gemini Free #2",
+        "default_model": "gemini-3.5-flash-lite",
         "url": "http://127.0.0.1:8380/k2/v1",
         "key_env": "GEMINI_BRIDGE_PROXY_KEY",
         "auth": "static",
@@ -1136,6 +1327,7 @@ SEED_PROVIDERS = {
     },
     "gemini-3": {
         "name": "Gemini Free #3",
+        "default_model": "gemini-3.5-flash-lite",
         "url": "http://127.0.0.1:8380/k3/v1",
         "key_env": "GEMINI_BRIDGE_PROXY_KEY",
         "auth": "static",
@@ -1169,7 +1361,8 @@ def ensure_provider(st: dict, slug: str, name: str, url: str, key_env: str,
                     free_override: list[str] | None = None,
                     oauth: dict | None = None, token_store: str | None = None,
                     hermes_url: str | None = None,
-                    hermes_key_env: str | None = None) -> dict:
+                    hermes_key_env: str | None = None,
+                    default_model: str | None = None) -> dict:
     items, source = [], "none"
     # resolve the bearer for model discovery through the auth system, not just
     # the static env key (oauth providers need their access token here)
@@ -1213,6 +1406,7 @@ def ensure_provider(st: dict, slug: str, name: str, url: str, key_env: str,
     p = st["providers"].get(slug, {})
     hermes_url = hermes_url if hermes_url is not None else prev_p.get("hermes_url", "")
     hermes_key_env = hermes_key_env if hermes_key_env is not None else prev_p.get("hermes_key_env", "")
+    default_model = default_model if default_model is not None else prev_p.get("default_model", "")
     p.update({
         "name": name,
         "url": url,
@@ -1227,6 +1421,7 @@ def ensure_provider(st: dict, slug: str, name: str, url: str, key_env: str,
         "hermes_url": hermes_url if hermes_url is not None else prev_p.get("hermes_url", ""),
         "hermes_key_env": hermes_key_env if hermes_key_env is not None else prev_p.get("hermes_key_env", ""),
         "free_override": list(free_override or []),
+        "default_model": default_model or "",
         "monitor_only": bool(auth != "static" and not (hermes_url if hermes_url is not None
                                                        else prev_p.get("hermes_url", ""))),
     })
@@ -1705,7 +1900,8 @@ def cmd_seed(args) -> int:
         ensure_provider(st, slug, meta["name"], meta["url"], meta["key_env"],
                         auth=meta["auth"], fallback_models=meta["fallback_models"],
                         key_env_added_by_connector=meta["key_env_added_by_connector"],
-                        free_override=meta.get("free_override"))
+                        free_override=meta.get("free_override"),
+                        default_model=meta.get("default_model"))
         log(f"registered {slug} ({meta['name']})")
     state_save(st)
     log("seed complete; run `test --all` to probe and sync into Hermes")
@@ -1779,6 +1975,7 @@ def reconcile_models(st: dict, target: str | None = None) -> list[str]:
     """Reconcile live model catalogs into state + Hermes config.
     Caller holds state_lock and saves state. Returns human-readable report."""
     report: list[str] = []
+    deferred: list[str] = []
     for slug, p in list(st["providers"].items()):
         if target and slug != target:
             continue
@@ -1786,11 +1983,13 @@ def reconcile_models(st: dict, target: str | None = None) -> list[str]:
         key, key_disp = provider_bearer(slug, p)
         if auth != "static" and not key:
             report.append(f"{slug}: skipped (no credential: {key_disp})")
+            deferred.append(slug)
             continue
         url = p.get("hermes_url") or p["url"]
         items, source = fetch_model_ids(url, key)
         if source != "api" or not items:
             report.append(f"{slug}: skipped (model fetch failed; kept current models)")
+            deferred.append(slug)
             continue
         live = {str(it["id"]) for it in items if isinstance(it, dict) and it.get("id")}
         prev: dict = p.get("models", {}) or {}
@@ -1798,6 +1997,7 @@ def reconcile_models(st: dict, target: str | None = None) -> list[str]:
         policy = st["policy"]
         added: list[str] = []
         removed: list[str] = []
+        restored: list[str] = []
         for it in items:
             mid = str(it.get("id") or "")
             if not mid:
@@ -1805,6 +2005,16 @@ def reconcile_models(st: dict, target: str | None = None) -> list[str]:
             if mid in prev:
                 prev[mid]["free"] = (not policy.get("free_only")) or \
                     classify_free(it, mid) or (mid in override)
+                # A model that vanished upstream (transient empty catalog,
+                # quota-blocked listing) was flagged removed_upstream. If it is
+                # live again, clear the flag so it returns to Hermes instead of
+                # being ratcheted out forever.
+                if isinstance(prev[mid], dict) and prev[mid].get("removed_upstream"):
+                    prev[mid].pop("removed_upstream", None)
+                    prev[mid].pop("error", None)
+                    prev[mid]["status"] = "unknown"
+                    prev[mid]["in_hermes"] = False
+                    restored.append(mid)
                 continue
             is_free = (not policy.get("free_only")) or \
                 classify_free(it, mid) or (mid in override)
@@ -1825,8 +2035,24 @@ def reconcile_models(st: dict, target: str | None = None) -> list[str]:
         log(f"refresh-models {slug}: +{len(added)} -{len(removed)} "
             f"(sync: {sync.get('action', 'n/a')})")
         report.append(f"{slug}: added={added or 'none'} removed={removed or 'none'} "
+                      f"restored={restored or 'none'} "
                       f"total={len(prev)} hermes={sync.get('action','n/a')}")
     st["last_model_refresh"] = utcnow()
+    # Catch up: a provider whose catalog fetch failed keeps its old model list,
+    # but its CONFIG BLOCK must still be re-rendered (new block format, new
+    # serial numbers, new context pins) in the main config and every profile.
+    for slug in deferred:
+        try:
+            sync_provider_to_hermes(st, slug)
+        except Exception as exc:
+            report.append(f"{slug}: config re-sync failed ({exc})")
+    try:
+        ensure_auto_provider()
+    except Exception as exc:
+        report.append(f"auto-free: config sync failed ({exc})")
+    legacy = remove_legacy_provider_blocks()
+    if legacy:
+        report.append("removed legacy provider blocks: " + ", ".join(legacy))
     return report
 
 
@@ -1839,6 +2065,41 @@ def cmd_refresh_models(args) -> int:
     for line in report:
         print(line)
     return 0
+
+
+def cmd_sync(args) -> int:
+    """Re-render every provider into the main config.yaml AND every profile
+    config.yaml from the current state.
+
+    No upstream calls: this only re-writes the provider blocks so a drifted
+    profile (or one written before a format change) matches the main config
+    exactly. The Desktop app reads profiles/<active>/config.yaml, so every
+    profile must be rewritten, not just the active one.
+    """
+    with state_lock():
+        st = state_load()
+        written, failed = [], []
+        for slug in list(st["providers"].keys()):
+            try:
+                res = sync_provider_to_hermes(st, slug)
+                written.append(f"{slug}:{res.get('action')}")
+            except Exception as exc:
+                failed.append(f"{slug}: {exc}")
+        try:
+            ensure_auto_provider()
+            written.append("auto-free:written")
+        except Exception as exc:
+            failed.append(f"auto-free: {exc}")
+        legacy = remove_legacy_provider_blocks()
+        if legacy:
+            written.append("legacy-removed:" + ",".join(legacy))
+        state_save(st)
+    print(f"synced {len(written)} provider(s) to the main config + all profiles")
+    for w in written:
+        print(f"  {w}")
+    for f in failed:
+        print(f"  FAILED {f}", file=sys.stderr)
+    return 1 if failed else 0
 
 
 def cmd_add(args) -> int:
@@ -2390,25 +2651,78 @@ refresh();setInterval(refresh,5000);
 """
 
 
+# Fallback chain used only when no state is available. The live chain is
+# derived from state (see build_combo_chain) so it can never point at a model
+# that was retired upstream.
 DEFAULT_COMBO = [
-    {"provider": "nous-free", "model": "nous/tencent/hy4-flash:free"},
-    {"provider": "openrouter-free", "model": "openrouter/particle-ai/particle-1:free"},
-    {"provider": "openrouter-free", "model": "openrouter/nvidia/nemotron-3.5-lightning:free"},
-    {"provider": "gemini-free", "model": "gemini-3.5-flash-lite"},
-    {"provider": "nvidia-free", "model": "nvidia/nemotron-3.5-lightning-30b-a3b"},
-    {"provider": "gemini-free", "model": "gemini-3.1-flash-lite"},
+    {"provider": "nous-free", "model": "nous/upstage/solar-mini-4-5:free"},
+    {"provider": "openrouter-free", "model": "nvidia/nemotron-3.5-lightning:free"},
+    {"provider": "gemini-1", "model": "gemini-3.5-flash-lite"},
+    {"provider": "gemini-2", "model": "gemini-3.5-flash-lite"},
+    {"provider": "gemini-3", "model": "gemini-3.5-flash-lite"},
+    {"provider": "nvidia-1", "model": "nvidia/nemotron-3.5-lightning-30b-a3b"},
+    {"provider": "nvidia-2", "model": "nvidia/nemotron-3.5-lightning-30b-a3b"},
+    {"provider": "nvidia-3", "model": "nvidia/nemotron-3.5-lightning-30b-a3b"},
     {"provider": "cline-free", "model": "cline-free/nemotron-3.5-super-vl"},
-    {"provider": "cline-free", "model": "cline-free/solar-mini4"},
-    {"provider": "opencode-free", "model": "opencode/beam-free"},
-    {"provider": "opencode-free", "model": "opencode/tidepool-alpha-free"},
-    {"provider": "antigravity-free", "model": "gemini-3.8-flash-low"},
-    {"provider": "antigravity-free", "model": "claude-sonnet-4-6"},
+    {"provider": "opencode-free", "model": "opencode/big-pickle"},
+    {"provider": "antigravity-free", "model": "gemini-4-hydrogen-low"},
 ]
+
+# Native API bridges first (1-3s replies, real tool_calls), CLI bridges last.
+COMBO_PROVIDER_ORDER = [
+    "nous-free",
+    "openrouter-free",
+    "gemini-1", "gemini-2", "gemini-3",
+    "nvidia-1", "nvidia-2", "nvidia-3",
+    "cline-free",
+    "opencode-free",
+    "antigravity-free",
+]
+# how many models per provider to keep in the failover chain
+COMBO_MODELS_PER_PROVIDER = 2
+
+
+def build_combo_chain(st: dict) -> list[dict]:
+    """Derive the failover chain from live state.
+
+    A hardcoded chain goes stale the moment a provider retires a model: the
+    entry then 404s (or the bridge rejects the id) and the combo wastes a
+    whole attempt timeout on it. Build the chain from what is actually
+    eligible right now — free, not removed upstream — preferring models whose
+    last probe was `working`.
+    """
+    providers = st.get("providers") or {}
+    chain: list[dict] = []
+    order = [s for s in COMBO_PROVIDER_ORDER if s in providers]
+    order += [s for s in providers if s not in COMBO_PROVIDER_ORDER]
+    for slug in order:
+        p = providers[slug]
+        if p.get("auth", "static") != "static" and not p.get("hermes_url"):
+            continue
+        models = p.get("models") or {}
+        elig = [mid for mid, r in models.items()
+                if isinstance(r, dict) and r.get("free") and not r.get("removed_upstream")]
+        if not elig:
+            continue
+        working = [m for m in elig if models[m].get("status") == "working"]
+        quota = [m for m in elig if models[m].get("status") == "quota"]
+        unknown = [m for m in elig if models[m].get("status") not in ("working", "quota")]
+        pick = (working + quota + unknown)[:COMBO_MODELS_PER_PROVIDER]
+        for mid in pick:
+            chain.append({"provider": slug, "model": mid})
+    return chain
 
 
 def combo_chain(st: dict) -> list[dict]:
-    cfg = (st.get("combos") or {}).get("free-auto") or {}
-    return cfg.get("chain") or DEFAULT_COMBO
+    """Effective chain: derived from state, with the stored copy refreshed."""
+    derived = build_combo_chain(st)
+    if not derived:
+        return (st.get("combos") or {}).get("free-auto", {}).get("chain") or DEFAULT_COMBO
+    try:
+        st.setdefault("combos", {}).setdefault("free-auto", {})["chain"] = derived
+    except Exception:
+        pass
+    return derived
 
 
 _ROUTE_CACHE = {"at": 0.0, "st": None}
@@ -2761,6 +3075,12 @@ def cmd_serve(args) -> int:
     def masked_status() -> dict:
         st = state_load()
         limits = token_limits()
+        # refresh the failover chain from live state so the dashboard never
+        # shows retired models
+        try:
+            combo_chain(st)
+        except Exception:
+            pass
         for slug, p in st.get("providers", {}).items():
             p["key_masked"] = provider_bearer(slug, p)[1]
             for mid, rec in (p.get("models") or {}).items():
@@ -3122,6 +3442,9 @@ def main(argv=None) -> int:
     sp = sub.add_parser("refresh-models", help="re-fetch live model catalogs; add new / remove vanished models")
     sp.add_argument("provider", nargs="?", default=None, help="limit to one provider slug")
     sp.set_defaults(func=cmd_refresh_models)
+
+    sp = sub.add_parser("sync", help="re-render every provider into the main config + all profile configs")
+    sp.set_defaults(func=cmd_sync)
 
     sp = sub.add_parser("add", help="add a custom provider (free models only)")
     sp.add_argument("--url", required=True)

@@ -32,16 +32,28 @@ PORT = int(os.environ.get("NOUS_BRIDGE_PROXY_PORT", "8384"))
 BIND = os.environ.get("NOUS_BRIDGE_PROXY_BIND", "127.0.0.1")
 TIMEOUT = int(os.environ.get("NOUS_BRIDGE_TIMEOUT", "90"))
 
-# Verified free (:free, pricing 0) Nous models; paid models excluded.
+# Current Nous free (:free, pricing 0) lineup. The hy4-flash / step-3.7-flash
+# / qwen4-max / longcat-2.5 free periods all ended upstream (HTTP 404
+# "free period has ended" / "no longer free" / "no longer available").
+# `upstage/solar-mini4:free` is the legacy alias for the current
+# `upstage/solar-mini-4-5:free`; it still answers, so keep it as a fallback.
 FREE_MODELS = (
+    "upstage/solar-mini-4-5:free",
     "upstage/solar-mini4:free",
-    "tencent/hy4-flash:free",
-    "stepfun/step-3.7-flash:free",
-    "qwen/qwen4-max:free",
-    "meituan/longcat-2.5:free",
 )
-PREFERRED = ("tencent/hy4-flash:free", "upstage/solar-mini4:free",
-             "stepfun/step-3.7-flash:free", "qwen/qwen4-max:free")
+PREFERRED = ("upstage/solar-mini-4-5:free", "upstage/solar-mini4:free")
+
+# Upstream messages that mean "this MODEL is retired", not "the account is
+# broken". A 404 with one of these must fail over to the next model instead
+# of aborting the whole chain.
+_MODEL_RETIRED_MARKERS = (
+    "free period has ended",
+    "no longer free",
+    "no longer available",
+    "is not a free model",
+    "model not found",
+    "does not exist",
+)
 
 
 # ---- single-instance guard: only ONE process may bind this bridge's port ----
@@ -94,6 +106,13 @@ def _claim_lock() -> bool:
 
 _stats = {"requests": 0, "errors": 0, "failovers": 0, "started": time.time(),
           "last_ms": None, "last_model": None}
+# models that answered "retired upstream" during this process' lifetime
+_RETIRED: set[str] = set()
+
+
+def live_models():
+    """Free models that are not known-retired (used for /v1/models)."""
+    return tuple(m for m in FREE_MODELS if m not in _RETIRED) or FREE_MODELS
 
 
 def log(msg):
@@ -176,14 +195,14 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/health", "/healthz"):
             base, token = nous_creds()
             return self._json(200, {"ok": bool(token), "port": PORT,
-                                    "models": list(FREE_MODELS), "auth": bool(token),
+                                    "models": list(live_models()), "auth": bool(token),
                                     "stats": {**_stats, "uptime_s": int(time.time() - _stats["started"])}})
         if path in ("/v1/models", "/models"):
             if not self._auth():
                 return self._json(401, err_obj("unauthorized", 401))
             return self._json(200, {"object": "list", "data": [
                 {"id": f"nous/{m}", "object": "model", "created": 0, "owned_by": "nous-bridge"}
-                for m in FREE_MODELS]})
+                for m in live_models()]})
         return self._json(404, err_obj(f"unknown path {path}", 404))
 
     def do_POST(self):
@@ -235,8 +254,17 @@ class Handler(BaseHTTPRequestHandler):
                 raw = e.read().decode("utf-8", errors="replace")
                 last = f"HTTP {e.code}: {raw[:160]}"
                 log(f"{model} -> {last[:100]}")
-                if e.code in (401, 403, 404):
+                low = raw.lower()
+                if e.code == 404 and any(mk in low for mk in _MODEL_RETIRED_MARKERS):
+                    # model-level retirement -> try the next free model
+                    _stats["failovers"] += 1
+                    _RETIRED.add(model)
+                    continue
+                if e.code in (401, 403):
                     break  # auth/credit problem — other models share it
+                if e.code == 404:
+                    _stats["failovers"] += 1
+                    continue
                 _stats["failovers"] += 1
                 continue
             except Exception as e:

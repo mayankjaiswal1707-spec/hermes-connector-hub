@@ -12,8 +12,8 @@ Hermes Agent
    ├── cline-free        → http://127.0.0.1:8378/v1   (Cline CLI)
    ├── opencode-free     → http://127.0.0.1:8377/v1   (OpenCode CLI)
    ├── antigravity-free  → http://127.0.0.1:8379/v1   (Antigravity `agy` CLI)
-   ├── gemini-free       → http://127.0.0.1:8380/v1   (Google Gemini API key, free tier)
-   ├── nvidia-free       → http://127.0.0.1:8382/v1   (NVIDIA NIM key, working models)
+   ├── gemini-1/2/3      → http://127.0.0.1:8380/k1|k2|k3/v1  (one Google API key per group)
+   ├── nvidia-1/2/3      → http://127.0.0.1:8382/k1|k2|k3/v1  (one NVIDIA key per group)
    ├── openrouter-free   → http://127.0.0.1:8383/v1   (OpenRouter :free models, native pass-through)
    ├── nous-free         → http://127.0.0.1:8384/v1   (Hermes Nous Portal free models via your login)
    └── auto-free         → http://127.0.0.1:8399/auto/v1  (smart combo router)
@@ -21,9 +21,10 @@ Hermes Agent
                     Connector Hub dashboard/API :8399
 ```
 
-- **3 bridges** wrap local CLIs as OpenAI-compatible chat endpoints, plus a **Gemini bridge** that calls Google's free-tier API directly with your own `GOOGLE_API_KEY`.
-- **Connector Hub** registers providers, probes every free model, writes working models into Hermes config, and serves the dashboard at `http://127.0.0.1:8399/`.
-- **Auto Combo** is a virtual provider that chains the three bridges, skips quota/failing models, and forwards to the first healthy one. One request, automatic fallback.
+- **7 bridges** wrap local CLIs and free-tier APIs as OpenAI-compatible chat endpoints.
+- **One key per provider group:** each API key gets its own Hermes provider (`gemini-1/2/3`, `nvidia-1/2/3`). The bridge routes by URL path — `/k1/v1` uses the first key, `/k2/v1` the second, and plain `/v1` fans out across all of them. Usage stays isolated per key.
+- **Connector Hub** registers providers, probes every free model, writes working models into Hermes config (main **and every profile**), and serves the dashboard at `http://127.0.0.1:8399/`.
+- **Auto Combo** is a virtual provider whose failover chain is **derived from live state** on every write — retired or quota-blocked models drop out automatically, so the chain can never point at a dead model. One request, automatic fallback.
 - **Routing brain ("think before acting"):** adaptive scoring by success rate, EWMA latency, and failure streak; circuit-breaker cooldown after 3 consecutive failures; selectable strategies `adaptive` / `fastest` / `priority` / `round_robin` via the dashboard or `POST /api/routing`. TCP preflight skips dead bridges instantly; cached routing state avoids a disk read per request.
 - **Bridge watchdog:** checks each bridge port every 60s and auto-restarts dead ones via the existing autostart wrappers (with 180s restart-storm protection).
 - **Status truth:** `working` / `quota` / `failing` badges reflect real upstream responses. Quota-limited models are kept as "Retry Later" and never auto-deleted. The global `model:` default is never touched.
@@ -31,7 +32,8 @@ Hermes Agent
 ## Features
 
 - One-click **Test all models** (parallel probing, account-limit fast-skip).
-- Live dashboard with totals, per-model errors, combo chain visualization, and catalog refresh timestamp.
+- Live dashboard with totals, per-model errors, combo chain visualization, per-model token-limit column, a `#` serial column that matches the model list, and catalog refresh timestamp.
+- **Desktop-ready config:** provider blocks are written to the main `config.yaml` **and** every `profiles/*/config.yaml` (the Desktop app reads the active profile, and the active profile can flip between runs). Each model gets a pinned `context_length` so Hermes skips its slow context probe, and the mapping key stays the raw provider/model id.
 - Automatic background reconcile every 30 min (`CONNECTOR_AUTO_REFRESH_MIN`) — adds new upstream models, retires vanished ones.
 - Bearer-key enforcement on every bridge; keys stored in Hermes `.env`, never in config or repo.
 - OAuth (RFC 8628 device flow) and token-store providers supported.
@@ -58,13 +60,22 @@ Hermes Agent
    OPENCODE_BRIDGE_PROXY_KEY=<random>
    ANTI_GRAVITY_BRIDGE_PROXY_KEY=<random>
    GEMINI_BRIDGE_PROXY_KEY=<random>
-   GOOGLE_API_KEY=<your Google AI Studio key>   # only for gemini-free
+   NVIDIA_BRIDGE_PROXY_KEY=<random>
+   OPENROUTER_BRIDGE_PROXY_KEY=<random>
+   NOUS_BRIDGE_PROXY_KEY=<random>
+   GOOGLE_API_KEY=<your Google AI Studio key>    # key #1
+   GOOGLE_API_KEY_2=<your second key>           # optional: own provider group
+   GOOGLE_API_KEY_3=<your third key>            # optional: own provider group
+   NVIDIA_API_KEY=<your NVIDIA key>             # key #1
+   NVIDIA_API_KEY_2=<your second key>           # optional: own provider group
+   NVIDIA_API_KEY_3=<your third key>            # optional: own provider group
    ```
 3. Register providers and probe:
    ```
    hermes-connectors.cmd seed
    hermes-connectors.cmd refresh-models
    hermes-connectors.cmd test --all
+   hermes-connectors.cmd sync
    ```
 4. Start the hub: `hermes-connectors.cmd serve`, open `http://127.0.0.1:8399/`.
 5. Optional autostart: `hermes-connectors.cmd autostart --on`.
@@ -80,8 +91,9 @@ http://127.0.0.1:8399/
 # CLI
 hermes-connectors.cmd status
 hermes-connectors.cmd test cline-free --all
-hermes-connectors.cmd retry opencode/beam-free
+hermes-connectors.cmd retry opencode/big-pickle
 hermes-connectors.cmd refresh-models
+hermes-connectors.cmd sync          # re-render every provider into the main config + all profiles
 hermes-connectors.cmd autostart --status
 
 # routing brain
@@ -90,11 +102,38 @@ curl -X POST http://127.0.0.1:8399/api/routing -H "content-type: application/jso
 curl http://127.0.0.1:8399/api/routing
 
 # use a specific provider in Hermes (does not change the global default)
-hermes -z "hello" --provider cline-free -m cline-free/solar-mini4
+hermes -z "hello" --provider cline-free -m cline-free/nemotron-3.5-super-vl
+hermes -z "hello" --provider gemini-1 -m gemini-3.5-flash-lite
+hermes -z "hello" --provider nvidia-1 -m minimaxai/minimax-m3.1-flash
+hermes -z "hello" --provider nous-free -m nous/upstage/solar-mini-4-5:free
+hermes -z "hello" --provider antigravity-free -m gemini-4-hydrogen-low
 
 # use the auto combo
 hermes -z "hello" --provider auto-free -m auto
 ```
+
+## What gets written into Hermes
+
+Only the `providers:` section is touched — the global `model:` default is never modified. For every provider the connector writes the same block into `config.yaml` **and** each `profiles/<name>/config.yaml`:
+
+```yaml
+providers:
+  gemini-1:
+    name: Gemini Free #1
+    api: http://127.0.0.1:8380/k1/v1      # /k1 -> GOOGLE_API_KEY, /k2 -> _2, /k3 -> _3
+    key_env: GEMINI_BRIDGE_PROXY_KEY
+    context_length: 1048576              # pinned: Hermes skips its slow context probe
+    model: gemini-3.5-flash-lite         # explicit default, never "first alphabetically"
+    discover_models: false
+    models:
+      gemini-3.5-flash-lite:             # mapping key = RAW model id (Hermes routes by key)
+        label: "5 · gemini-3.5-flash-lite"   # serial label, matches the dashboard's # column
+        context_length: 1048576
+```
+
+- The mapping **key** stays the raw provider/model id; metadata lives in the value.
+- `context_length` is written per model (and per entry) so Hermes does not probe the provider for a context window on every start — the probe stalled `session.create` for ~30 s and tripped the gateway websocket.
+- The default model is explicit per provider (`default_model` in the seed), so a provider never falls back to a retired or quota-blocked model just because it sorts first.
 
 ## Configuration knobs (Hermes `.env`)
 

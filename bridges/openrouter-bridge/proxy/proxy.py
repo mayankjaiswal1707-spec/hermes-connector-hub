@@ -29,21 +29,25 @@ BIND = os.environ.get("OPENROUTER_BRIDGE_PROXY_BIND", "127.0.0.1")
 TIMEOUT = int(os.environ.get("OPENROUTER_BRIDGE_TIMEOUT", "60"))
 API = "https://openrouter.ai/api/v1/chat/completions"
 
-# Verified working free models (429-prone ones excluded).
+# Current OpenRouter :free lineup (pricing 0). The baidu/ernie, dots-studio,
+# cohere/north-mini-code and recursive/flint-v1.0 free entries are gone;
+# flint-v1.1 + gemma-4 + scaledown/toolcall are new.
 FREE_MODELS = (
-    "baidu/ernie-5.5-flash-preview:free",
     "liquid/lfm-3-1.7b:free",
     "particle-ai/particle-1:free",
-    "recursive/flint-v1.0:free",
-    "nvidia/nemotron-3.5-super-vl:free",
-    "dots-studio/dots-3-note-preview:free",
     "nvidia/nemotron-3.5-lightning:free",
-    "cohere/north-mini-code:free",
+    "nvidia/nemotron-3.5-super-vl:free",
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "recursive/flint-v1.1:free",
+    "~recursive/flint-latest:free",
+    "scaledown/toolcall:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "google/gemma-4-31b-it:free",
 )
-PREFERRED = ("liquid/lfm-3-1.7b:free", "particle-ai/particle-1:free",
-             "nvidia/nemotron-3.5-lightning:free")
+PREFERRED = ("scaledown/toolcall:free",
+             "nvidia/nemotron-3.5-lightning:free",
+             "liquid/lfm-3-1.7b:free")
 
 
 # ---- single-instance guard: only ONE process may bind this bridge's port ----

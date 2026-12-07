@@ -41,7 +41,9 @@ foreach ($m in $map) {
 # 2) Generate bearer keys (only if missing)
 $envPath = Join-Path $hermes '.env'
 $lines = if (Test-Path $envPath) { Get-Content $envPath } else { @() }
-foreach ($key in 'CLINE_BRIDGE_PROXY_KEY','OPENCODE_BRIDGE_PROXY_KEY','ANTI_GRAVITY_BRIDGE_PROXY_KEY') {
+foreach ($key in 'CLINE_BRIDGE_PROXY_KEY','OPENCODE_BRIDGE_PROXY_KEY','ANTI_GRAVITY_BRIDGE_PROXY_KEY',
+                  'GEMINI_BRIDGE_PROXY_KEY','NVIDIA_BRIDGE_PROXY_KEY','OPENROUTER_BRIDGE_PROXY_KEY',
+                  'NOUS_BRIDGE_PROXY_KEY') {
   if (-not ($lines | Select-String "^$key=")) {
     $value = 'brg_' + [guid]::NewGuid().ToString('N').Substring(0, 32)
     $lines += "$key=$value"
@@ -55,6 +57,7 @@ $shim = Join-Path $hermes 'connector\hermes-connectors.cmd'
 if (Test-Path $shim) {
   & $shim seed
   & $shim refresh-models
+  & $shim sync
   Write-Host 'Run: hermes-connectors.cmd test --all   then   hermes-connectors.cmd serve'
 } else {
   Write-Host 'hermes-connectors.cmd shim not present; create it to wrap connector.py with your Python.'
