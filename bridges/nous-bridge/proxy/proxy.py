@@ -16,6 +16,7 @@ Env:
   NOUS_BRIDGE_TIMEOUT        default 90s
 """
 
+import unicodedata
 import json
 import os
 import socket
@@ -160,6 +161,36 @@ def order_models(requested):
 
 def err_obj(msg, status=500, code=None):
     return {"error": {"message": msg, "type": "api_error", "param": None, "code": code}}
+
+
+
+
+# ---- tool-argument Unicode normalizer -------------------------------------
+# Some free models emit *styled* Unicode in JSON tool arguments:
+#   "\u2212\u1d456\u1d45b\u1d456\u1d442\u1d452\u2032\u2217console\u2217\u2032"
+# renders as   −ᵅ6ᵅbᵅ6ᵄ2ᵅ2′∗console∗′
+# instead of ASCII   -iname '*console*'. NFKC folds math-italic letters; the
+# explicit map folds the lookalike punctuation NFKC leaves behind. Without
+# this, Hermes receives a syntactically broken shell command.
+_UNICODE_ASCII = str.maketrans({
+    "\u2212": "-", "\u2013": "-", "\u2014": "-", "\u2015": "-",
+    "\u2032": "'", "\u2035": "`", "\u2033": '"', "\u2034": '"',
+    "\u2018": "'", "\u2019": "'", "\u201a": ",", "\u201b": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"',
+    "\u2217": "*", "\u00d7": "x", "\u00f7": "/", "\u2044": "/",
+    "\u00a0": " ", "\u2007": " ", "\u202f": " ", "\u2026": "...",
+})
+
+
+def normalize_tool_text(v):
+    """Recursively fold styled Unicode in tool names/argument strings to ASCII."""
+    if isinstance(v, str):
+        return unicodedata.normalize("NFKC", v).translate(_UNICODE_ASCII)
+    if isinstance(v, dict):
+        return {normalize_tool_text(k): normalize_tool_text(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [normalize_tool_text(x) for x in v]
+    return v
 
 
 class _NoReuseServer(ThreadingHTTPServer):

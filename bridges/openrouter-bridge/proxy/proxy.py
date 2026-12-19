@@ -15,6 +15,7 @@ Env:
   OPENROUTER_BRIDGE_TIMEOUT       default 60s
 """
 
+import unicodedata
 import json
 import os
 import socket
@@ -41,13 +42,14 @@ FREE_MODELS = (
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     "recursive/flint-v1.1:free",
     "~recursive/flint-latest:free",
-    "scaledown/toolcall:free",
     "google/gemma-4-26b-a4b-it:free",
     "google/gemma-4-31b-it:free",
+    # scaledown/toolcall:free REQUIRES tools array — only use when caller provides tools
+    "scaledown/toolcall:free",
 )
-PREFERRED = ("scaledown/toolcall:free",
+PREFERRED = ("liquid/lfm-3-1.7b:free",
              "nvidia/nemotron-3.5-lightning:free",
-             "liquid/lfm-3-1.7b:free")
+             "particle-ai/particle-1:free")
 
 
 # ---- single-instance guard: only ONE process may bind this bridge's port ----
@@ -128,7 +130,7 @@ def resolve_model(model):
     return None
 
 
-def order_models(requested):
+def order_models(requested, payload: dict | None = None):
     out = []
     req = resolve_model(requested) if requested else None
     if req:
@@ -138,12 +140,47 @@ def order_models(requested):
             out.append(m)
     for m in FREE_MODELS:
         if m not in out:
+            # Skip the toolcall-only model unless caller explicitly provided tools
+            if m == "scaledown/toolcall:free":
+                has_tools = isinstance(payload, dict) and payload.get("tools")
+                if not has_tools:
+                    continue
             out.append(m)
     return out
 
 
 def err_obj(msg, code=500, etype="api_error"):
     return {"error": {"message": msg, "type": etype, "param": None, "code": code}}
+
+
+
+
+# ---- tool-argument Unicode normalizer -------------------------------------
+# Some free models emit *styled* Unicode in JSON tool arguments:
+#   "\u2212\u1d456\u1d45b\u1d456\u1d442\u1d452\u2032\u2217console\u2217\u2032"
+# renders as   −ᵅ6ᵅbᵅ6ᵄ2ᵅ2′∗console∗′
+# instead of ASCII   -iname '*console*'. NFKC folds math-italic letters; the
+# explicit map folds the lookalike punctuation NFKC leaves behind. Without
+# this, Hermes receives a syntactically broken shell command.
+_UNICODE_ASCII = str.maketrans({
+    "\u2212": "-", "\u2013": "-", "\u2014": "-", "\u2015": "-",
+    "\u2032": "'", "\u2035": "`", "\u2033": '"', "\u2034": '"',
+    "\u2018": "'", "\u2019": "'", "\u201a": ",", "\u201b": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"',
+    "\u2217": "*", "\u00d7": "x", "\u00f7": "/", "\u2044": "/",
+    "\u00a0": " ", "\u2007": " ", "\u202f": " ", "\u2026": "...",
+})
+
+
+def normalize_tool_text(v):
+    """Recursively fold styled Unicode in tool names/argument strings to ASCII."""
+    if isinstance(v, str):
+        return unicodedata.normalize("NFKC", v).translate(_UNICODE_ASCII)
+    if isinstance(v, dict):
+        return {normalize_tool_text(k): normalize_tool_text(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [normalize_tool_text(x) for x in v]
+    return v
 
 
 class _NoReuseServer(ThreadingHTTPServer):
@@ -224,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(500, err_obj("OPENROUTER_API_KEY not configured", 500))
 
         last = "no attempt"
-        for model in order_models(model_req)[:4]:
+        for model in order_models(model_req, payload)[:4]:
             body = dict(payload)
             body["model"] = model
             req = urllib.request.Request(
@@ -259,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
                 obj = json.loads(raw)
             except Exception:
                 return self._json(502, err_obj(f"bad upstream JSON: {raw[:200]}", 502))
-            return self._json(200, obj)
+            return self._json(200, normalize_tool_text(obj))
         _stats["errors"] += 1
         return self._json(502, err_obj(f"openrouter-bridge: no free model responded: {last}", 502))
 

@@ -14,6 +14,7 @@ Stdlib only. Loopback only.
 
 from __future__ import annotations
 
+import unicodedata
 import json
 import os
 import socket
@@ -27,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("OCBRIDGE_PROXY_PORT", "8377"))
 BIND = os.environ.get("OCBRIDGE_PROXY_BIND", "127.0.0.1")
-OC_TIMEOUT = int(os.environ.get("OCBRIDGE_PROXY_TIMEOUT", "180"))
+OC_TIMEOUT = int(os.environ.get("OCBRIDGE_PROXY_TIMEOUT", "90"))
 OC_AGENT = "oc-proxy"
 MAX_PROMPT_CHARS = int(os.environ.get("OCBRIDGE_MAX_PROMPT_CHARS", "18000"))
 RETRY_PARSE_ONCE = False
@@ -38,21 +39,23 @@ WORKSPACE = os.path.normpath(os.path.join(PROXY_DIR, "..", "workspace"))
 
 DEFAULT_PROVIDER = "opencode"
 FALLBACK_MODELS = (
-    "opencode/beam-free",
+    "opencode/tidepool-alpha-free",
+    "opencode/subq-savant-1.4-free",
     "opencode/big-pickle",
+    "opencode/nemotron-3.5-lightning-free",
+    "opencode/nemotron-3.5-super-vl-free",
     "opencode/deepseek-v4.1-flash-free",
     "opencode/flint-40b-free",
     "opencode/glm-5.3-flash-free",
     "opencode/iceman-free",
     "opencode/longcat-2.5-free",
-    "opencode/nemotron-3.5-lightning-free",
-    "opencode/nemotron-3.5-super-vl-free",
 )
 PREFERRED = (
+    "opencode/tidepool-alpha-free",
+    "opencode/subq-savant-1.4-free",
     "opencode/nemotron-3.5-lightning-free",
-    "opencode/beam-free",
+    "opencode/big-pickle",
     "opencode/nemotron-3.5-super-vl-free",
-    "opencode/glm-5.3-flash-free",
     "opencode/deepseek-v4.1-flash-free",
 )
 
@@ -127,6 +130,36 @@ def log(msg: str) -> None:
             f.write(line + "\n")
     except Exception:
         pass
+
+
+
+
+# ---- tool-argument Unicode normalizer -------------------------------------
+# Some free models emit *styled* Unicode in JSON tool arguments:
+#   "\u2212\u1d456\u1d45b\u1d456\u1d442\u1d452\u2032\u2217console\u2217\u2032"
+# renders as   −ᵅ6ᵅbᵅ6ᵄ2ᵅ2′∗console∗′
+# instead of ASCII   -iname '*console*'. NFKC folds math-italic letters; the
+# explicit map folds the lookalike punctuation NFKC leaves behind. Without
+# this, Hermes receives a syntactically broken shell command.
+_UNICODE_ASCII = str.maketrans({
+    "\u2212": "-", "\u2013": "-", "\u2014": "-", "\u2015": "-",
+    "\u2032": "'", "\u2035": "`", "\u2033": '"', "\u2034": '"',
+    "\u2018": "'", "\u2019": "'", "\u201a": ",", "\u201b": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"',
+    "\u2217": "*", "\u00d7": "x", "\u00f7": "/", "\u2044": "/",
+    "\u00a0": " ", "\u2007": " ", "\u202f": " ", "\u2026": "...",
+})
+
+
+def normalize_tool_text(v):
+    """Recursively fold styled Unicode in tool names/argument strings to ASCII."""
+    if isinstance(v, str):
+        return unicodedata.normalize("NFKC", v).translate(_UNICODE_ASCII)
+    if isinstance(v, dict):
+        return {normalize_tool_text(k): normalize_tool_text(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [normalize_tool_text(x) for x in v]
+    return v
 
 
 # --------------------------------------------------------------------------- opencode
@@ -447,7 +480,7 @@ def parse_model_json(text: str):
                         raw = {"_raw": raw[:300]}
                 if not isinstance(raw, dict):
                     raw = {}
-                calls.append({"name": name, "arguments": raw})
+                calls.append({"name": normalize_tool_text(name), "arguments": normalize_tool_text(raw)})
             if calls:
                 return {"tool_calls": calls}
         if isinstance(obj.get("content"), str) and obj["content"].strip():
@@ -460,7 +493,7 @@ def parse_model_json(text: str):
                 except Exception:
                     raw = {"_raw": raw[:300]}
             if isinstance(raw, dict):
-                return {"tool_calls": [{"name": str(obj["name"]), "arguments": raw}]}
+                return {"tool_calls": [{"name": normalize_tool_text(str(obj["name"])), "arguments": normalize_tool_text(raw)}]}
     return None
 
 
