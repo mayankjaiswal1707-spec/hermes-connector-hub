@@ -1165,17 +1165,29 @@ SEED_PROVIDERS = {
     # can use via the CLI are free -> free_override covers the whole list.
     "antigravity-free": {
         "name": "Antigravity Free",
-        "default_model": "gemini-4-hydrogen-low",
+        "default_model": "gemini-helium-low",
         "url": "http://127.0.0.1:8379/v1",
         "key_env": "ANTI_GRAVITY_BRIDGE_PROXY_KEY",
         "auth": "static",
+        # agy's catalog rotates; both families are free-tier. The bridge's
+        # /v1/models carries no pricing metadata so classify_free() returns
+        # False for these — they must be listed here explicitly or they get
+        # discovered with free=False and never written into Hermes.
         "fallback_models": [
+            "gemini-helium-low",
+            "gemini-helium-medium",
+            "gemini-helium-high",
+            "gemini-helium-xhigh",
             "gemini-4-hydrogen-low",
             "gemini-4-hydrogen-medium",
             "gemini-4-hydrogen-high",
             "gemini-4-hydrogen-xhigh",
         ],
         "free_override": [
+            "gemini-helium-low",
+            "gemini-helium-medium",
+            "gemini-helium-high",
+            "gemini-helium-xhigh",
             "gemini-4-hydrogen-low",
             "gemini-4-hydrogen-medium",
             "gemini-4-hydrogen-high",

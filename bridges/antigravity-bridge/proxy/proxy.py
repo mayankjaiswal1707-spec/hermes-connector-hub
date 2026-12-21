@@ -44,14 +44,22 @@ WORKSPACE = os.path.normpath(os.path.join(PROXY_DIR, "..", "workspace"))
 
 # Current Antigravity free-tier lineup (`agy models`). The older
 # gemini-3.8-flash-* / claude-4-6 / gpt-oss-120b family was retired upstream.
+# gemini-helium-* joined in Dec 2026. This list is only used when the live
+# `agy models` probe times out — keeping it complete stops the connector from
+# wrongly flagging live models as removed_upstream on a flapped catalog.
 FALLBACK_MODELS = (
+    "gemini-helium-low",
+    "gemini-helium-medium",
+    "gemini-helium-high",
+    "gemini-helium-xhigh",
     "gemini-4-hydrogen-low",
     "gemini-4-hydrogen-medium",
     "gemini-4-hydrogen-high",
     "gemini-4-hydrogen-xhigh",
 )
 # failover order when the requested model fails with a retryable error
-PREFERRED = ("gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high")
+PREFERRED = ("gemini-helium-low", "gemini-helium-medium",
+             "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium")
 
 _models_cache = {"at": 0.0, "items": ()}
 _agy_lock = threading.Lock()
