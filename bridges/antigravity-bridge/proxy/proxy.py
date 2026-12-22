@@ -217,17 +217,30 @@ def fetch_models() -> tuple[str, ...]:
         return ()
 
 
+_models_refreshing = threading.Event()
+
+
+def _refresh_models_bg() -> None:
+    try:
+        items = fetch_models()
+        if items:
+            _models_cache.update(at=time.monotonic(), items=items)
+    finally:
+        _models_refreshing.clear()
+
+
 def free_models(force: bool = False) -> tuple[str, ...]:
+    """Serve the cached (or static) catalog immediately.
+
+    `agy models` can take 45s to time out; running it on the request path
+    stalled `/v1/models` and every model pick. Refresh in the background.
+    """
     now = time.monotonic()
-    if not force and _models_cache["items"] and now - _models_cache["at"] < 1800:
-        return _models_cache["items"]
-    items = fetch_models()
-    if items:
-        _models_cache.update(at=now, items=items)
-        return items
-    if _models_cache["items"]:
-        return _models_cache["items"]
-    return FALLBACK_MODELS
+    if _models_cache["items"] and (force or now - _models_cache["at"] >= 1800):
+        if not _models_refreshing.is_set():
+            _models_refreshing.set()
+            threading.Thread(target=_refresh_models_bg, daemon=True).start()
+    return _models_cache["items"] or FALLBACK_MODELS
 
 
 def resolve_model(model: str | None) -> str | None:

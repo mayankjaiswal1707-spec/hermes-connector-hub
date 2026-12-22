@@ -191,33 +191,46 @@ def _cli_env(cwd: str) -> dict[str, str]:
     return env
 
 
+_models_refreshing = threading.Event()
+
+
+def _refresh_models_bg() -> None:
+    try:
+        base = opencode_base()
+        items: list[str] = []
+        if base:
+            try:
+                os.makedirs(WORKSPACE, exist_ok=True)
+                cp = subprocess.run(
+                    [*base, "models"], capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=45, cwd=WORKSPACE, env=_cli_env(WORKSPACE),
+                    creationflags=NO_WINDOW)
+                if cp.returncode == 0:
+                    for line in (cp.stdout or "").splitlines():
+                        name = line.strip().split("#", 1)[0].strip()
+                        if name and (name.endswith("-free") or name == "opencode/big-pickle"):
+                            items.append(name)
+            except Exception as exc:
+                log(f"model discovery failed: {exc}")
+        items = list(dict.fromkeys(items))
+        if items:
+            _models_cache.update(at=time.monotonic(), items=tuple(items))
+    finally:
+        _models_refreshing.clear()
+
+
 def free_models(force: bool = False) -> tuple[str, ...]:
+    """Serve the cached (or static) catalog immediately; refresh in background.
+
+    `opencode models` can block 45s on cache expiry, stalling the picker and
+    every model pick. Never run it on the request path.
+    """
     now = time.monotonic()
-    if not force and _models_cache["items"] and now - _models_cache["at"] < 3600:
-        return _models_cache["items"]
-    base = opencode_base()
-    items: list[str] = []
-    if base:
-        try:
-            os.makedirs(WORKSPACE, exist_ok=True)
-            cp = subprocess.run(
-                [*base, "models"], capture_output=True, text=True, encoding="utf-8",
-                errors="replace", timeout=45, cwd=WORKSPACE, env=_cli_env(WORKSPACE),
-                creationflags=NO_WINDOW)
-            if cp.returncode == 0:
-                for line in (cp.stdout or "").splitlines():
-                    name = line.strip().split("#", 1)[0].strip()
-                    if name and (name.endswith("-free") or name == "opencode/big-pickle"):
-                        items.append(name)
-        except Exception as exc:
-            log(f"model discovery failed: {exc}")
-    items = list(dict.fromkeys(items))
-    if items:
-        _models_cache.update(at=now, items=tuple(items))
-        return tuple(items)
-    if _models_cache["items"]:
-        return _models_cache["items"]
-    return FALLBACK_MODELS
+    if _models_cache["items"] and (force or now - _models_cache["at"] >= 3600):
+        if not _models_refreshing.is_set():
+            _models_refreshing.set()
+            threading.Thread(target=_refresh_models_bg, daemon=True).start()
+    return _models_cache["items"] or FALLBACK_MODELS
 
 
 def resolve_model(model: str | None) -> str | None:

@@ -116,12 +116,15 @@ DEFAULT_POLICY = {
     "auto_add_working": True,   # sync free models into Hermes
     "lenient_failures": True,   # failing models kept in state, retry later
     "touch_default": False,     # NEVER change the global default model
-    "show_all_models": True,    # list every free model in Hermes (incl. quota/failing)
+    # Only working/quota models go into Hermes: a model our probe already found
+    # dead or timing out must not be selectable in the picker (it would hang
+    # Hermes for minutes). Failing models stay in state for Retry Later.
+    "show_all_models": False,
 }
 
 DEFAULT_POLICY_COMMENT = {
     "free_only": "only free models are eligible for Hermes",
-    "show_all_models": "list all free models in Hermes, even if quota/failing",
+    "show_all_models": "list every free model in Hermes (incl. quota/failing); false = working/quota only",
     "auto_add_working": "write free+working(+quota) models into Hermes config",
     "lenient_failures": "failing models stay in state with retry-later, never auto-deleted",
     "touch_default": "connector never writes the global model: section",
@@ -1127,7 +1130,7 @@ SEED_PROVIDERS = {
     # OpenRouter free models (port 8383): native OpenAI-compatible pass-through.
     "openrouter-free": {
         "name": "OpenRouter Free",
-        "default_model": "scaledown/toolcall:free",
+        "default_model": "nvidia/nemotron-3.5-super-vl:free",
         "url": "http://127.0.0.1:8383/v1",
         "key_env": "OPENROUTER_BRIDGE_PROXY_KEY",
         "auth": "static",
@@ -1197,7 +1200,7 @@ SEED_PROVIDERS = {
     },
     "nvidia-1": {
         "name": "NVIDIA Free #1",
-        "default_model": "minimaxai/minimax-m3.1-flash",
+        "default_model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
         "url": "http://127.0.0.1:8382/k1/v1",
         "key_env": "NVIDIA_BRIDGE_PROXY_KEY",
         "auth": "static",
@@ -1227,7 +1230,7 @@ SEED_PROVIDERS = {
     },
     "nvidia-2": {
         "name": "NVIDIA Free #2",
-        "default_model": "minimaxai/minimax-m3.1-flash",
+        "default_model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
         "url": "http://127.0.0.1:8382/k2/v1",
         "key_env": "NVIDIA_BRIDGE_PROXY_KEY",
         "auth": "static",
@@ -1257,7 +1260,7 @@ SEED_PROVIDERS = {
     },
     "nvidia-3": {
         "name": "NVIDIA Free #3",
-        "default_model": "minimaxai/minimax-m3.1-flash",
+        "default_model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
         "url": "http://127.0.0.1:8382/k3/v1",
         "key_env": "NVIDIA_BRIDGE_PROXY_KEY",
         "auth": "static",
