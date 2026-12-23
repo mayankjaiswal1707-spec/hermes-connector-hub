@@ -28,12 +28,27 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PROXY_DIR = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("NVIDIA_BRIDGE_PROXY_PORT", "8382"))
 BIND = os.environ.get("NVIDIA_BRIDGE_PROXY_BIND", "127.0.0.1")
-TIMEOUT = int(os.environ.get("NVIDIA_BRIDGE_TIMEOUT", "60"))
+TIMEOUT = int(os.environ.get("NVIDIA_BRIDGE_TIMEOUT", "180"))
 API = "https://integrate.api.nvidia.com/v1/chat/completions"
 
 # Only models verified working with the provided NVIDIA NIM key.
-FREE_MODELS = ('minimaxai/minimax-m3.1-flash', 'mistralai/mistral-large-4-1t-a52b', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', 'nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-bolt-e4b', 'nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'poolside/laguna-xs-2.1', 'stepfun-ai/step-5-preview')
-PREFERRED = ('minimaxai/minimax-m3.1-flash', 'nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3.5-bolt-e4b', 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia/nemotron-3-ultra-550b-a55b', 'stepfun-ai/step-5-preview')
+# Broken/retired entries removed after live probes: minimax, mistral,
+# nemotron-3.5-bolt-e4b and stepfun timed out / returned 410/404/429.
+# New models tested Dec 2026: minimax-m3.1-flash, kimi-k3.1-pro, glm-5.3-flash, step-5-preview
+# all timed out on NVIDIA API (3min+) — keeping only verified working models.
+FREE_MODELS = (
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+    'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    'poolside/laguna-xs-2.1',
+    'nvidia/nemotron-3.5-lightning-30b-a3b',
+    'nvidia/nemotron-3-ultra-550b-a55b',
+)
+PREFERRED = (
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+    'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    'poolside/laguna-xs-2.1',
+    'nvidia/nemotron-3.5-lightning-30b-a3b',
+)
 
 
 # ---- single-instance guard: only ONE process may bind this bridge's port ----
