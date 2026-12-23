@@ -173,10 +173,17 @@ _UNICODE_ASCII = str.maketrans({
 
 
 def normalize_tool_text(v):
-    """Recursively fold styled Unicode in tool names/argument strings to ASCII."""
+    """Recursively fold styled Unicode in tool names/argument strings to ASCII.
+    Also handle OpenRouter's reasoning model responses where content=null and
+    reasoning field exists - copy reasoning to content for downstream compatibility.
+    """
     if isinstance(v, str):
         return unicodedata.normalize("NFKC", v).translate(_UNICODE_ASCII)
     if isinstance(v, dict):
+        # Handle OpenRouter reasoning models: content=null, reasoning="..."
+        if v.get("content") is None and v.get("reasoning"):
+            v = dict(v)
+            v["content"] = v["reasoning"]
         return {normalize_tool_text(k): normalize_tool_text(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
         return [normalize_tool_text(x) for x in v]
