@@ -911,7 +911,7 @@ AUTO_PROVIDER_CONTEXT = 200000
 # Pre-split leftovers: these point at the plain bridge path (which fans out
 # across ALL keys) and duplicate the per-key groups, so they break the
 # one-key-per-group isolation rule and show stale model lists in the picker.
-LEGACY_PROVIDER_SLUGS = ("gemini-free", "nvidia-free")
+LEGACY_PROVIDER_SLUGS = ("gemini-free")
 
 
 def _remove_provider_from_file(path: str, slug: str) -> bool:
@@ -1163,82 +1163,6 @@ SEED_PROVIDERS = {
         "key_env_added_by_connector": False,
     },
     # NVIDIA NIM bridge (port 8382): OpenAI-compatible proxy over
-    "nvidia-1": {
-        "name": "NVIDIA Free #1",
-        "default_model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-        "url": "http://127.0.0.1:8382/k1/v1",
-        "key_env": "NVIDIA_BRIDGE_PROXY_KEY",
-        "auth": "static",
-        "fallback_models": [
-            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-            "nvidia/nemotron-3.5-super-vl-120b-a12b",
-            "poolside/laguna-xs-2.1",
-            "nvidia/nemotron-3.5-lightning-30b-a3b",
-            "nvidia/nemotron-3-ultra-550b-a55b",
-        ],
-        "free_override": [
-            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-            "nvidia/nemotron-3.5-super-vl-120b-a12b",
-            "poolside/laguna-xs-2.1",
-            "nvidia/nemotron-3.5-lightning-30b-a3b",
-            "nvidia/nemotron-3-ultra-550b-a55b",
-        ],
-        "key_env_added_by_connector": False,
-    },
-    "nvidia-2": {
-        "name": "NVIDIA Free #2",
-        "default_model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-        "url": "http://127.0.0.1:8382/k2/v1",
-        "key_env": "NVIDIA_BRIDGE_PROXY_KEY",
-        "auth": "static",
-        "fallback_models": [
-            "nvidia/nemotron-3.5-lightning-30b-a3b",
-            "nvidia/nemotron-3.5-bolt-e4b",
-            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-            "nvidia/nemotron-3.5-super-vl-120b-a12b",
-            "minimaxai/minimax-m3.1-flash",
-            "moonshotai/kimi-k3.1-pro",
-            "z-ai/glm-5.3-flash",
-            "stepfun-ai/step-5-preview",
-            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-            "nvidia/nemotron-3.5-super-vl-120b-a12b",
-            "poolside/laguna-xs-2.1",
-            "nvidia/nemotron-3.5-lightning-30b-a3b",
-        ],
-        "free_override": [
-            "minimaxai/minimax-m3.1-flash",
-            "moonshotai/kimi-k3.1-pro",
-            "z-ai/glm-5.3-flash",
-            "stepfun-ai/step-5-preview",
-            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-            "nvidia/nemotron-3.5-super-vl-120b-a12b",
-            "poolside/laguna-xs-2.1",
-            "nvidia/nemotron-3.5-lightning-30b-a3b",
-        ],
-        "key_env_added_by_connector": False,
-    },
-    "nvidia-3": {
-        "name": "NVIDIA Free #3",
-        "default_model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-        "url": "http://127.0.0.1:8382/k3/v1",
-        "key_env": "NVIDIA_BRIDGE_PROXY_KEY",
-        "auth": "static",
-        "fallback_models": [
-            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-            "nvidia/nemotron-3.5-super-vl-120b-a12b",
-            "poolside/laguna-xs-2.1",
-            "nvidia/nemotron-3.5-lightning-30b-a3b",
-            "nvidia/nemotron-3-ultra-550b-a55b",
-        ],
-        "free_override": [
-            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-            "nvidia/nemotron-3.5-super-vl-120b-a12b",
-            "poolside/laguna-xs-2.1",
-            "nvidia/nemotron-3.5-lightning-30b-a3b",
-            "nvidia/nemotron-3-ultra-550b-a55b",
-        ],
-        "key_env_added_by_connector": False,
-    },
     "gemini-1": {
         "name": "Gemini Free #1",
         "default_model": "gemini-3.5-flash-lite",
@@ -2195,7 +2119,6 @@ AUTOSTART_TASKS = [
     ("Hermes_ClineBridge", "cline-bridge.cmd"),
     ("Hermes_OpenCodeBridge", "opencode-bridge.cmd"),
     ("Hermes_GeminiBridge", "gemini-bridge.cmd"),
-    ("Hermes_NvidiaBridge", "nvidia-bridge.cmd"),
     ("Hermes_OpenRouterBridge", "openrouter-bridge.cmd"),
     ("Hermes_NousBridge", "nous-bridge.cmd"),
 ]
@@ -2225,16 +2148,6 @@ def autostart_write_wrappers() -> None:
         "gemini-bridge.cmd": (
             "@echo off\r\nrem autostart: Gemini bridge proxy (port 8380)\r\n"
             f"cd /d \"{os.path.join(HERMES_HOME, 'gemini-bridge', 'proxy')}\"\r\n"
-            "call start-proxy.cmd\r\n"
-        ),
-        "nvidia-bridge.cmd": (
-            "@echo off\r\nrem autostart: NVIDIA NIM bridge proxy (port 8382)\r\n"
-            f"cd /d \"{os.path.join(HERMES_HOME, 'nvidia-bridge', 'proxy')}\"\r\n"
-            "call start-proxy.cmd\r\n"
-        ),
-        "openrouter-bridge.cmd": (
-            "@echo off\r\nrem autostart: OpenRouter bridge proxy (port 8383)\r\n"
-            f"cd /d \"{os.path.join(HERMES_HOME, 'openrouter-bridge', 'proxy')}\"\r\n"
             "call start-proxy.cmd\r\n"
         ),
         "nous-bridge.cmd": (
@@ -2620,9 +2533,6 @@ DEFAULT_COMBO = [
     {"provider": "gemini-1", "model": "gemini-3.5-flash-lite"},
     {"provider": "gemini-2", "model": "gemini-3.5-flash-lite"},
     {"provider": "gemini-3", "model": "gemini-3.5-flash-lite"},
-    {"provider": "nvidia-1", "model": "nvidia/nemotron-3.5-lightning-30b-a3b"},
-    {"provider": "nvidia-2", "model": "nvidia/nemotron-3.5-lightning-30b-a3b"},
-    {"provider": "nvidia-3", "model": "nvidia/nemotron-3.5-lightning-30b-a3b"},
     {"provider": "cline-free", "model": "cline-free/nemotron-3.5-super-vl"},
     {"provider": "opencode-free", "model": "opencode/big-pickle"},
 ]
@@ -2632,7 +2542,6 @@ COMBO_PROVIDER_ORDER = [
     "nous-free",
     "openrouter-free",
     "gemini-1", "gemini-2", "gemini-3",
-    "nvidia-1", "nvidia-2", "nvidia-3",
     "cline-free",
     "opencode-free",
 ]
@@ -3108,7 +3017,6 @@ def cmd_serve(args) -> int:
         wrappers = {"cline-free": "cline-bridge.cmd",
                     "opencode-free": "opencode-bridge.cmd",
                     "gemini-free": "gemini-bridge.cmd",
-                    "nvidia-free": "nvidia-bridge.cmd",
                     "openrouter-free": "openrouter-bridge.cmd",
                     "nous-free": "nous-bridge.cmd"}
         last: dict[str, float] = {}
