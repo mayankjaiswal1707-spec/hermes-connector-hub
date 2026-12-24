@@ -94,7 +94,7 @@ def _load_connector_env() -> None:
                 k, v = k.strip(), v.strip().strip('"').strip("'")
                 # knobs the hub itself honors when launched via the hidden VBS
                 prefixes = ("CONNECTOR_", "COMBO_")
-                exact = ("CLINE_BRIDGE_PROXY_TIMEOUT", "ANTI_GRAVITY_BRIDGE_PROXY_TIMEOUT")
+                exact = ("CLINE_BRIDGE_PROXY_TIMEOUT",)
                 if (k.startswith(prefixes) or k in exact) and k not in os.environ:
                     os.environ[k] = v
     except OSError:
