@@ -19,8 +19,6 @@ $map = @(
   @('connector\connector.py', 'connector\connector.py'),
   @('bridges\cline-bridge\proxy\proxy.py', 'cline-bridge\proxy\proxy.py'),
   @('bridges\opencode-bridge\proxy\proxy.py', 'opencode-bridge\proxy\proxy.py'),
-  @('bridges\antigravity-bridge\proxy\proxy.py', 'antigravity-bridge\proxy\proxy.py'),
-  @('bridges\antigravity-bridge\proxy\start-proxy.cmd', 'antigravity-bridge\proxy\start-proxy.cmd'),
   @('bridges\gemini-bridge\proxy\proxy.py', 'gemini-bridge\proxy\proxy.py'),
   @('bridges\gemini-bridge\proxy\start-proxy.cmd', 'gemini-bridge\proxy\start-proxy.cmd'),
   @('bridges\nvidia-bridge\proxy\proxy.py', 'nvidia-bridge\proxy\proxy.py'),
@@ -41,7 +39,7 @@ foreach ($m in $map) {
 # 2) Generate bearer keys (only if missing)
 $envPath = Join-Path $hermes '.env'
 $lines = if (Test-Path $envPath) { Get-Content $envPath } else { @() }
-foreach ($key in 'CLINE_BRIDGE_PROXY_KEY','OPENCODE_BRIDGE_PROXY_KEY','ANTI_GRAVITY_BRIDGE_PROXY_KEY',
+foreach ($key in 'CLINE_BRIDGE_PROXY_KEY','OPENCODE_BRIDGE_PROXY_KEY',
                   'GEMINI_BRIDGE_PROXY_KEY','NVIDIA_BRIDGE_PROXY_KEY','OPENROUTER_BRIDGE_PROXY_KEY',
                   'NOUS_BRIDGE_PROXY_KEY') {
   if (-not ($lines | Select-String "^$key=")) {

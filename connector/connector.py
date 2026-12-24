@@ -1163,41 +1163,6 @@ SEED_PROVIDERS = {
         "key_env_added_by_connector": False,
     },
     # NVIDIA NIM bridge (port 8382): OpenAI-compatible proxy over
-    # Antigravity bridge (port 8379): OpenAI-compatible proxy over the
-    # Antigravity CLI (`agy -p`). Free Google tier: all models the account
-    # can use via the CLI are free -> free_override covers the whole list.
-    "antigravity-free": {
-        "name": "Antigravity Free",
-        "default_model": "gemini-helium-low",
-        "url": "http://127.0.0.1:8379/v1",
-        "key_env": "ANTI_GRAVITY_BRIDGE_PROXY_KEY",
-        "auth": "static",
-        # agy's catalog rotates; both families are free-tier. The bridge's
-        # /v1/models carries no pricing metadata so classify_free() returns
-        # False for these — they must be listed here explicitly or they get
-        # discovered with free=False and never written into Hermes.
-        "fallback_models": [
-            "gemini-helium-low",
-            "gemini-helium-medium",
-            "gemini-helium-high",
-            "gemini-helium-xhigh",
-            "gemini-4-hydrogen-low",
-            "gemini-4-hydrogen-medium",
-            "gemini-4-hydrogen-high",
-            "gemini-4-hydrogen-xhigh",
-        ],
-        "free_override": [
-            "gemini-helium-low",
-            "gemini-helium-medium",
-            "gemini-helium-high",
-            "gemini-helium-xhigh",
-            "gemini-4-hydrogen-low",
-            "gemini-4-hydrogen-medium",
-            "gemini-4-hydrogen-high",
-            "gemini-4-hydrogen-xhigh",
-        ],
-        "key_env_added_by_connector": False,
-    },
     "nvidia-1": {
         "name": "NVIDIA Free #1",
         "default_model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
@@ -1529,7 +1494,7 @@ def _sweep_engine(st: dict, only: list[str] | None = None, do_tools: bool = True
         max_workers = max(1, int(os.environ.get("CONNECTOR_PROBE_CONCURRENCY", "4")))
         # CLI-bridge providers serialize calls inside the bridge; keep their
         # parallelism low so probes fail fast instead of queueing on the bridge lock.
-        if slug in ("antigravity-free", "cline-free"):
+        if slug == "cline-free":
             # These bridges serialize CLI calls internally — extra workers only
             # queue behind the bridge lock and hit the client timeout.
             workers = 1
@@ -2229,7 +2194,6 @@ AUTOSTART_TASKS = [
     ("Hermes_ConnectorHub", "connector-hub.cmd"),
     ("Hermes_ClineBridge", "cline-bridge.cmd"),
     ("Hermes_OpenCodeBridge", "opencode-bridge.cmd"),
-    ("Hermes_AntigravityBridge", "antigravity-bridge.cmd"),
     ("Hermes_GeminiBridge", "gemini-bridge.cmd"),
     ("Hermes_NvidiaBridge", "nvidia-bridge.cmd"),
     ("Hermes_OpenRouterBridge", "openrouter-bridge.cmd"),
@@ -2257,11 +2221,6 @@ def autostart_write_wrappers() -> None:
             "@echo off\r\nrem autostart: OpenCode bridge proxy (port 8377)\r\n"
             f"cd /d \"{os.path.join(HERMES_HOME, 'opencode-bridge', 'proxy')}\"\r\n"
             f"\"{py}\" proxy.py\r\n"
-        ),
-        "antigravity-bridge.cmd": (
-            "@echo off\r\nrem autostart: Antigravity bridge proxy (port 8379)\r\n"
-            f"cd /d \"{os.path.join(HERMES_HOME, 'antigravity-bridge', 'proxy')}\"\r\n"
-            "call start-proxy.cmd\r\n"
         ),
         "gemini-bridge.cmd": (
             "@echo off\r\nrem autostart: Gemini bridge proxy (port 8380)\r\n"
@@ -2666,7 +2625,6 @@ DEFAULT_COMBO = [
     {"provider": "nvidia-3", "model": "nvidia/nemotron-3.5-lightning-30b-a3b"},
     {"provider": "cline-free", "model": "cline-free/nemotron-3.5-super-vl"},
     {"provider": "opencode-free", "model": "opencode/big-pickle"},
-    {"provider": "antigravity-free", "model": "gemini-4-hydrogen-low"},
 ]
 
 # Native API bridges first (1-3s replies, real tool_calls), CLI bridges last.
@@ -2677,7 +2635,6 @@ COMBO_PROVIDER_ORDER = [
     "nvidia-1", "nvidia-2", "nvidia-3",
     "cline-free",
     "opencode-free",
-    "antigravity-free",
 ]
 # how many models per provider to keep in the failover chain
 COMBO_MODELS_PER_PROVIDER = 2
@@ -3150,7 +3107,6 @@ def cmd_serve(args) -> int:
         interval = max(15, int(os.environ.get("CONNECTOR_WATCHDOG_SEC", "60")))
         wrappers = {"cline-free": "cline-bridge.cmd",
                     "opencode-free": "opencode-bridge.cmd",
-                    "antigravity-free": "antigravity-bridge.cmd",
                     "gemini-free": "gemini-bridge.cmd",
                     "nvidia-free": "nvidia-bridge.cmd",
                     "openrouter-free": "openrouter-bridge.cmd",

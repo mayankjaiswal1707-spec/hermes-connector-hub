@@ -11,7 +11,6 @@ Hermes Agent
    │
    ├── cline-free        → http://127.0.0.1:8378/v1   (Cline CLI)
    ├── opencode-free     → http://127.0.0.1:8377/v1   (OpenCode CLI)
-   ├── antigravity-free  → http://127.0.0.1:8379/v1   (Antigravity `agy` CLI)
    ├── gemini-1/2/3      → http://127.0.0.1:8380/k1|k2|k3/v1  (one Google API key per group)
    ├── nvidia-1/2/3      → http://127.0.0.1:8382/k1|k2|k3/v1  (one NVIDIA key per group)
    ├── openrouter-free   → http://127.0.0.1:8383/v1   (OpenRouter :free models, native pass-through)
@@ -21,7 +20,7 @@ Hermes Agent
                     Connector Hub dashboard/API :8399
 ```
 
-- **7 bridges** wrap local CLIs and free-tier APIs as OpenAI-compatible chat endpoints.
+- **6 bridges** wrap local CLIs and free-tier APIs as OpenAI-compatible chat endpoints.
 - **One key per provider group:** each API key gets its own Hermes provider (`gemini-1/2/3`, `nvidia-1/2/3`). The bridge routes by URL path — `/k1/v1` uses the first key, `/k2/v1` the second, and plain `/v1` fans out across all of them. Usage stays isolated per key.
 - **Connector Hub** registers providers, probes every free model, writes working models into Hermes config (main **and every profile**), and serves the dashboard at `http://127.0.0.1:8399/`.
 - **Auto Combo** is a virtual provider whose failover chain is **derived from live state** on every write — retired or quota-blocked models drop out automatically, so the chain can never point at a dead model. One request, automatic fallback.
@@ -43,7 +42,7 @@ Hermes Agent
 
 - Windows (tested), Python 3.10+ (3.14 recommended).
 - Hermes Agent with a `config.yaml` and `.env`.
-- Free-tier CLIs installed and authenticated: `cline`, `opencode`, and/or `agy` (Antigravity CLI at `~/.gemini/bin/agy.exe`).
+- Free-tier CLIs installed and authenticated: `cline`, `opencode`.
 
 ## Install
 
@@ -52,13 +51,11 @@ Hermes Agent
    %LOCALAPPDATA%\hermes\connector\connector.py
    %LOCALAPPDATA%\hermes\cline-bridge\proxy\proxy.py
    %LOCALAPPDATA%\hermes\opencode-bridge\proxy\proxy.py
-   %LOCALAPPDATA%\hermes\antigravity-bridge\proxy\proxy.py
    ```
 2. Generate bearer keys into Hermes `.env`:
    ```
    CLINE_BRIDGE_PROXY_KEY=<random>
    OPENCODE_BRIDGE_PROXY_KEY=<random>
-   ANTI_GRAVITY_BRIDGE_PROXY_KEY=<random>
    GEMINI_BRIDGE_PROXY_KEY=<random>
    NVIDIA_BRIDGE_PROXY_KEY=<random>
    OPENROUTER_BRIDGE_PROXY_KEY=<random>
@@ -106,7 +103,6 @@ hermes -z "hello" --provider cline-free -m cline-free/nemotron-3.5-super-vl
 hermes -z "hello" --provider gemini-1 -m gemini-3.5-flash-lite
 hermes -z "hello" --provider nvidia-1 -m minimaxai/minimax-m3.1-flash
 hermes -z "hello" --provider nous-free -m nous/upstage/solar-mini-4-5:free
-hermes -z "hello" --provider antigravity-free -m gemini-4-hydrogen-low
 
 # use the auto combo
 hermes -z "hello" --provider auto-free -m auto
@@ -146,7 +142,6 @@ providers:
 | `CONNECTOR_WATCHDOG_SEC` | `60` | Health-check interval for auto-restarting dead bridges |
 | `COMBO_ATTEMPT_TIMEOUT` | `35` | Per-model attempt timeout inside the combo router |
 | `CLINE_BRIDGE_PROXY_TIMEOUT` | `90` | Cline CLI subprocess timeout |
-| `ANTI_GRAVITY_BRIDGE_PROXY_TIMEOUT` | `110` | agy subprocess timeout |
 
 ## Project layout
 
@@ -154,7 +149,6 @@ providers:
 connector/connector.py                hub core: state, probes, sync, auto-combo, dashboard, API
 bridges/cline-bridge/proxy/proxy.py   Cline CLI bridge (8378)
 bridges/opencode-bridge/proxy/proxy.py  OpenCode CLI bridge (8377)
-bridges/antigravity-bridge/proxy/proxy.py  agy CLI bridge (8379)
 bridges/gemini-bridge/proxy/proxy.py       Google Gemini API bridge (8380)
 bridges/nvidia-bridge/proxy/proxy.py       NVIDIA NIM bridge (8382)
 bridges/openrouter-bridge/proxy/proxy.py   OpenRouter free-model bridge (8383)
