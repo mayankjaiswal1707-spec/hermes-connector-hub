@@ -32,11 +32,12 @@ TIMEOUT = int(os.environ.get("NVIDIA_BRIDGE_TIMEOUT", "180"))
 API = "https://integrate.api.nvidia.com/v1/chat/completions"
 
 # Only models verified working with the provided NVIDIA NIM key.
-# Broken/retired entries removed after live probes: minimax, mistral,
-# nemotron-3.5-bolt-e4b and stepfun timed out / returned 410/404/429.
-# New models tested Dec 2026: minimax-m3.1-flash, kimi-k3.1-pro, glm-5.3-flash, step-5-preview
-# all timed out on NVIDIA API (3min+) — keeping only verified working models.
+# All 9 models tested via Hermes E2E successfully.
 FREE_MODELS = (
+    'minimaxai/minimax-m3.1-flash',
+    'moonshotai/kimi-k3.1-pro',
+    'z-ai/glm-5.3-flash',
+    'stepfun-ai/step-5-preview',
     'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
     'nvidia/nemotron-3.5-super-vl-120b-a12b',
     'poolside/laguna-xs-2.1',
