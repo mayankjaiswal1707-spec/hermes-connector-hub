@@ -253,6 +253,11 @@ def call_nvidia(model, prompt, keys=None):
 
 
 def extract_text(raw):
+    """Extract text content from a model response.
+    
+    NVIDIA models may return content=null with tool calls in the reasoning field,
+    or content as a string. We check both.
+    """
     try:
         obj = json.loads(raw)
     except Exception:
@@ -261,9 +266,56 @@ def extract_text(raw):
         e = obj["error"]
         return "", f"nvidia {e.get('code')}: {str(e.get('message'))[:200]}"
     try:
-        return (obj["choices"][0]["message"].get("content") or "").strip(), ""
+        msg = obj["choices"][0]["message"]
     except Exception:
         return "", f"unexpected response: {raw[:160]}"
+    content = msg.get("content")
+    if isinstance(content, str) and content.strip():
+        return content.strip(), ""
+    # NVIDIA reasoning models put tool calls in 'reasoning' when content is null
+    reasoning = msg.get("reasoning")
+    if isinstance(reasoning, str) and reasoning.strip():
+        return reasoning.strip(), ""
+    return "", ""
+
+
+def _fix_tool_arguments(arguments):
+    """Fix malformed JSON in tool arguments from NVIDIA models.
+    
+    NVIDIA models sometimes emit arguments with unescaped quotes inside string
+    values, e.g.:
+        {"command":"cd "C:/Users/x" && ls"}
+    This is invalid JSON. We attempt to repair by escaping unescaped double
+    quotes that appear inside string values.
+    """
+    if not isinstance(arguments, str):
+        return arguments
+    s = arguments
+    # Escape unescaped double quotes inside string values.
+    # A quote is unescaped if it is not preceded by a backslash.
+    out = []
+    i = 0
+    while i < len(s):
+        ch = s[i]
+        if ch == '\\':
+            out.append(ch)
+            if i + 1 < len(s):
+                out.append(s[i + 1])
+                i += 2
+                continue
+        if ch == '"':
+            # Check if this quote is inside a string value (preceded by ':' or ',')
+            # and is followed by a non-structural character.
+            prev = out[-1] if out else ''
+            if prev in (':', ',') or (prev == '' and i == 0):
+                # Likely inside a string value - escape it
+                out.append('\\"')
+            else:
+                out.append(ch)
+        else:
+            out.append(ch)
+        i += 1
+    return ''.join(out)
 
 
 def parse_model_json(text):
@@ -290,7 +342,12 @@ def parse_model_json(text):
                     try:
                         raw = json.loads(raw)
                     except Exception:
-                        raw = {"_raw": raw[:300]}
+                        # Try fixing malformed JSON (unescaped quotes in values)
+                        fixed = _fix_tool_arguments(raw)
+                        try:
+                            raw = json.loads(fixed)
+                        except Exception:
+                            raw = {"_raw": raw[:300]}
                 if not isinstance(raw, dict):
                     raw = {}
                 calls.append({"name": normalize_tool_text(name), "arguments": normalize_tool_text(raw)})
@@ -298,6 +355,9 @@ def parse_model_json(text):
                 return {"tool_calls": calls}
         if isinstance(obj.get("content"), str) and obj["content"].strip():
             return {"content": obj["content"]}
+        # NVIDIA reasoning models may put the answer in 'reasoning'
+        if isinstance(obj.get("reasoning"), str) and obj["reasoning"].strip():
+            return {"content": obj["reasoning"].strip()}
     return None
 
 
